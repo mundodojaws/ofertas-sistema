@@ -1,0 +1,35 @@
+name: Atualizar Ofertas Shopee
+
+on:
+  schedule:
+    # Roda todo dia às 06:00 (horário de Brasília / 09:00 UTC)
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Consultar API da Shopee e gerar ofertas.json
+        env:
+          SHOPEE_APP_ID: ${{ secrets.SHOPEE_APP_ID }}
+          SHOPEE_SECRET: ${{ secrets.SHOPEE_SECRET }}
+        run: node scripts/atualizar-ofertas.mjs
+
+      - name: Publicar alterações se houver mudança
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add ofertas.json
+          git diff --staged --quiet || (git commit -m "Atualiza ofertas.json via API Shopee" && git push)
