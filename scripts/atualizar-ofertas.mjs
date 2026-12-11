@@ -6,17 +6,74 @@ const APP_ID = process.env.SHOPEE_APP_ID?.trim();
 const SECRET = process.env.SHOPEE_SECRET?.trim();
 const ENDPOINT = 'https://open-api.affiliate.shopee.com.br/graphql';
 
-// Termos voltados para donos de assistência técnica e balcão PDV
-const BUSCAS = [
-  { id: 'imp-termica-80mm', keyword: 'impressora termica 80mm', tag: 'Equipamento' },
-  { id: 'leitor-barras', keyword: 'leitor codigo barras', tag: 'Automação PDV' },
-  { id: 'bobina-termica', keyword: 'bobina termica 80mm', tag: 'Insumos' },
-  { id: 'estacao-solda', keyword: 'estacao de solda', tag: 'Bancada' },
-  { id: 'kit-chaves', keyword: 'kit chaves precisao', tag: 'Ferramentas' },
-  { id: 'pasta-termica', keyword: 'pasta termica', tag: 'Insumos' }
+// Mix de categorias gerais + bancada (total: até 9 ofertas rotativas por dia)
+const CATEGORIAS = [
+  {
+    id: 'celulares',
+    tag: 'Celulares',
+    productCatId: 100013, // Celulares e Dispositivos
+    fallbackKeywords: ['smartphone', 'celular', 'power bank', 'carregador turbo'],
+    precoMin: 50,
+    quantidade: 2
+  },
+  {
+    id: 'eletronicos',
+    tag: 'Eletrônicos',
+    productCatId: 100535, // Áudio e Eletrônicos
+    fallbackKeywords: ['fone bluetooth', 'caixa de som bluetooth', 'smartwatch', 'tv box'],
+    precoMin: 40,
+    quantidade: 2
+  },
+  {
+    id: 'informatica',
+    tag: 'Informática',
+    productCatId: 100644, // Computadores e Acessórios
+    fallbackKeywords: ['ssd', 'teclado mecanico', 'mouse gamer', 'roteador wifi'],
+    precoMin: 45,
+    quantidade: 2
+  },
+  {
+    id: 'games',
+    tag: 'Games',
+    productCatId: 100634, // Consoles e Videogames
+    fallbackKeywords: ['controle sem fio', 'headset gamer', 'videogame retro'],
+    precoMin: 45,
+    quantidade: 1
+  },
+  {
+    id: 'bancada-pdv',
+    tag: 'Bancada & PDV',
+    productCatId: null, // Mantém itens técnicos relevantes no rodízio
+    fallbackKeywords: [
+      'impressora termica 80mm',
+      'leitor codigo barras',
+      'bobina termica 80mm',
+      'estacao de solda',
+      'kit chaves precisao',
+      'pasta termica'
+    ],
+    precoMin: 20,
+    quantidade: 2
+  }
 ];
 
-const QUERY = `
+const QUERY_POR_CATEGORIA = `
+  query ($productCatId: Int, $limit: Int, $page: Int, $sortType: Int) {
+    productOfferV2(productCatId: $productCatId, listType: 0, sortType: $sortType, page: $page, limit: $limit) {
+      nodes {
+        itemId
+        productName
+        imageUrl
+        priceMin
+        sales
+        ratingStar
+        offerLink
+      }
+    }
+  }
+`;
+
+const QUERY_POR_KEYWORD = `
   query ($keyword: String, $limit: Int, $page: Int, $sortType: Int) {
     productOfferV2(keyword: $keyword, listType: 0, sortType: $sortType, page: $page, limit: $limit) {
       nodes {
@@ -38,17 +95,23 @@ function formatarPreco(valor) {
   return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-function encurtarTitulo(texto, max = 68) {
+function encurtarTitulo(texto, max = 66) {
   const limpo = String(texto || '').replace(/\s+/g, ' ').trim();
-  return limpo.length > max ? `${limpo.slice(0, max - 1).trim()}…` : limpo;
+  return limpo.length > max ? `${limpo.slice(0, max - 3).trim()}...` : limpo;
 }
 
-async function consultarShopee(keyword) {
+function embaralhar(lista) {
+  const copia = [...lista];
+  for (let i = copia.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copia[i], copia[j]] = [copia[j], copia[i]];
+  }
+  return copia;
+}
+
+async function chamarShopee(query, variables) {
   const timestamp = Math.floor(Date.now() / 1000);
-  const payload = JSON.stringify({
-    query: QUERY,
-    variables: { keyword, limit: 10, page: 1, sortType: 2 } // sortType 2 = mais vendidos
-  });
+  const payload = JSON.stringify({ query, variables });
 
   const assinatura = crypto
     .createHash('sha256')
@@ -65,31 +128,110 @@ async function consultarShopee(keyword) {
   });
 
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status} ao consultar "${keyword}"`);
+    throw new Error(`HTTP ${res.status}`);
   }
 
   const json = await res.json();
   if (json.errors?.length) {
-    throw new Error(`Erro GraphQL (${keyword}): ${JSON.stringify(json.errors)}`);
+    throw new Error(`GraphQL: ${JSON.stringify(json.errors)}`);
   }
 
   return json?.data?.productOfferV2?.nodes || [];
 }
 
-function escolherMelhorProduto(nodes, usados) {
-  const validos = nodes.filter((n) => {
-    const temLinks =
-      typeof n.offerLink === 'string' &&
-      n.offerLink.startsWith('https://') &&
-      typeof n.imageUrl === 'string' &&
-      n.imageUrl.startsWith('https://');
-    const nota = Number(n.ratingStar || 0);
-    return temLinks && !usados.has(n.itemId) && (nota === 0 || nota >= 4.5);
-  });
+function filtrarElegiveis(nodes, usados, precoMin) {
+  return nodes
+    .filter((n) => {
+      const temLinks =
+        typeof n.offerLink === 'string' &&
+        n.offerLink.startsWith('https://') &&
+        typeof n.imageUrl === 'string' &&
+        n.imageUrl.startsWith('https://');
+      const preco = Number(n.priceMin || 0);
+      const nota = Number(n.ratingStar || 0);
+      return (
+        temLinks &&
+        !usados.has(n.itemId) &&
+        preco >= precoMin &&
+        (nota === 0 || nota >= 4.6)
+      );
+    })
+    .sort((a, b) => Number(b.sales || 0) - Number(a.sales || 0));
+}
 
-  if (validos.length === 0) return null;
-  validos.sort((a, b) => Number(b.sales || 0) - Number(a.sales || 0));
-  return validos[0];
+function montarCard(categoria, produto) {
+  const preco = formatarPreco(produto.priceMin);
+  const nota = Number(produto.ratingStar || 0);
+  const partes = [];
+  if (preco) partes.push(`A partir de ${preco}`);
+  if (nota >= 4.6) partes.push(`Avaliação ${nota.toFixed(1)}★ na Shopee`);
+  if (partes.length === 0) partes.push('Oferta em destaque na Shopee');
+
+  return {
+    id: `${categoria.id}-${produto.itemId}`,
+    titulo: encurtarTitulo(produto.productName),
+    destaque: partes.join(' • '),
+    tag: categoria.tag,
+    imagem_url: produto.imageUrl,
+    link_url: produto.offerLink,
+    botao: 'Ver Oferta'
+  };
+}
+
+async function coletarCategoria(categoria, usados) {
+  const escolhidos = [];
+
+  // 1) Tenta buscar pela categoria oficial da Shopee (productCatId)
+  if (categoria.productCatId) {
+    try {
+      const nodes = await chamarShopee(QUERY_POR_CATEGORIA, {
+        productCatId: categoria.productCatId,
+        limit: 30,
+        page: 1,
+        sortType: 2 // Mais vendidos
+      });
+
+      const elegiveis = filtrarElegiveis(nodes, usados, categoria.precoMin);
+      // Pega os top 12 mais vendidos e sorteia para variar a vitrine a cada dia
+      const candidatos = embaralhar(elegiveis.slice(0, 12));
+
+      for (const prod of candidatos) {
+        if (escolhidos.length >= categoria.quantidade) break;
+        usados.add(prod.itemId);
+        escolhidos.push(montarCard(categoria, prod));
+      }
+
+      console.log(`[CatID ${categoria.productCatId} - ${categoria.tag}] ${escolhidos.length} item(ns) coletado(s).`);
+    } catch (err) {
+      console.warn(`[CatID ${categoria.productCatId}] falhou (${err.message}); usando fallback por termos.`);
+    }
+  }
+
+  // 2) Completa com fallback por termos amplos se ainda faltarem itens
+  if (escolhidos.length < categoria.quantidade && Array.isArray(categoria.fallbackKeywords)) {
+    for (const kw of embaralhar(categoria.fallbackKeywords)) {
+      if (escolhidos.length >= categoria.quantidade) break;
+      try {
+        const nodes = await chamarShopee(QUERY_POR_KEYWORD, {
+          keyword: kw,
+          limit: 15,
+          page: 1,
+          sortType: 2
+        });
+        const elegiveis = filtrarElegiveis(nodes, usados, categoria.precoMin);
+        const top = embaralhar(elegiveis.slice(0, 6))[0];
+        if (top) {
+          usados.add(top.itemId);
+          escolhidos.push(montarCard(categoria, top));
+          console.log(`[Fallback "${kw}" - ${categoria.tag}] item selecionado.`);
+        }
+      } catch (err) {
+        console.warn(`[Fallback "${kw}"] erro: ${err.message}`);
+      }
+    }
+  }
+
+  return escolhidos;
 }
 
 function carregarOfertasFixas() {
@@ -108,44 +250,18 @@ async function main() {
     throw new Error('Defina SHOPEE_APP_ID e SHOPEE_SECRET nos Secrets do GitHub.');
   }
 
-  const usadas = new Set();
+  const usados = new Set();
   const ofertasShopee = [];
 
-  for (const busca of BUSCAS) {
-    try {
-      const nodes = await consultarShopee(busca.keyword);
-      const melhor = escolherMelhorProduto(nodes, usadas);
-      if (!melhor) {
-        console.warn(`Nenhum produto elegível encontrado para "${busca.keyword}".`);
-        continue;
-      }
-
-      usadas.add(melhor.itemId);
-      const preco = formatarPreco(melhor.priceMin);
-      const nota = Number(melhor.ratingStar || 0);
-      const partes = [];
-      if (preco) partes.push(`A partir de ${preco}`);
-      if (nota >= 4.5) partes.push(`Avaliação ${nota.toFixed(1)}★ na Shopee`);
-      if (partes.length === 0) partes.push('Oferta selecionada para assistência técnica');
-
-      ofertasShopee.push({
-        id: `${busca.id}-${melhor.itemId}`,
-        titulo: encurtarTitulo(melhor.productName),
-        destaque: partes.join(' • '),
-        tag: busca.tag,
-        imagem_url: melhor.imageUrl,
-        link_url: melhor.offerLink,
-        botao: 'Ver Oferta'
-      });
-    } catch (err) {
-      console.error(`Falha na busca "${busca.keyword}":`, err.message);
-    }
+  for (const cat of CATEGORIAS) {
+    const itens = await coletarCategoria(cat, usados);
+    ofertasShopee.push(...itens);
   }
 
-  const ofertasFinais = [...carregarOfertasFixas(), ...ofertasShopee];
+  const ofertasFinais = [...carregarOfertasFixas(), ...embaralhar(ofertasShopee)];
 
   if (ofertasFinais.length === 0) {
-    throw new Error('Nenhuma oferta obtida; mantendo o ofertas.json anterior sem sobrescrever.');
+    throw new Error('Nenhuma oferta obtida; mantendo o ofertas.json anterior.');
   }
 
   fs.writeFileSync('ofertas.json', `${JSON.stringify(ofertasFinais, null, 2)}\n`, 'utf8');
