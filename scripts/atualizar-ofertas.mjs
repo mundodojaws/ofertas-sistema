@@ -8,12 +8,12 @@ const ENDPOINT = 'https://open-api.affiliate.shopee.com.br/graphql';
 
 // Termos voltados para donos de assistência técnica e balcão PDV
 const BUSCAS = [
-  { id: 'imp-termica-80mm', keyword: 'impressora termica nao fiscal 80mm usb', tag: 'Equipamento' },
-  { id: 'leitor-barras', keyword: 'leitor codigo de barras usb', tag: 'Automação PDV' },
-  { id: 'bobina-termica', keyword: 'bobina termica 80mm caixa', tag: 'Insumos' },
-  { id: 'estacao-solda', keyword: 'estacao de solda retrabalho bancada', tag: 'Bancada' },
-  { id: 'kit-chaves', keyword: 'kit chaves precisao manutencao celular', tag: 'Ferramentas' },
-  { id: 'pasta-termica', keyword: 'pasta termica alta performance computador', tag: 'Insumos' }
+  { id: 'imp-termica-80mm', keyword: 'impressora termica 80mm', tag: 'Equipamento' },
+  { id: 'leitor-barras', keyword: 'leitor codigo barras', tag: 'Automação PDV' },
+  { id: 'bobina-termica', keyword: 'bobina termica 80mm', tag: 'Insumos' },
+  { id: 'estacao-solda', keyword: 'estacao de solda', tag: 'Bancada' },
+  { id: 'kit-chaves', keyword: 'kit chaves precisao', tag: 'Ferramentas' },
+  { id: 'pasta-termica', keyword: 'pasta termica', tag: 'Insumos' }
 ];
 
 const QUERY = `
